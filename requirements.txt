@@ -1,5 +1,7 @@
 streamlit
 google-genai
 pymupdf
+python-docx
 pydantic
 pandas
+plotly
