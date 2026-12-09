@@ -174,9 +174,9 @@ st.markdown("""
 </style>
 
 <div class="hero-container">
-    <div class="eyebrow-pill">🔒 SHA-256 AUTHENTICATED • DUAL-PORTAL RECRUITMENT INTELLIGENCE</div>
+    <div class="eyebrow-pill">🔒 SHA-256 AUTHENTICATED • LIVE HR & CANDIDATE HIRING PIPELINE</div>
     <div class="hero-title">🎯 TalentLens AI</div>
-    <div class="hero-sub">Semantic Resume Screening • Verbatim Evidence Verification • Role-Based HR & Candidate Portals</div>
+    <div class="hero-sub">Live Job Requisition Board • Semantic Resume Screening • Verbatim Evidence & Unified Ranking</div>
     <div class="chip-row">
         <span class="dev-chip c-blue">👨‍💻 Nithish Kumar S • 2117250023006</span>
         <span class="dev-chip c-purple">👨‍💻 Jayaprakash • 2117250020168</span>
@@ -200,7 +200,46 @@ def init_db():
     conn = sqlite3.connect("talentlens.db", check_same_thread=False)
     c = conn.cursor()
 
-    # Screenings table
+    # 1. Shared Open Jobs Table (HR publishes -> Candidates see & apply)
+    c.execute("""
+        CREATE TABLE IF NOT EXISTS jobs (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            created_at TEXT,
+            posted_by TEXT,
+            job_title TEXT NOT NULL,
+            hr_message TEXT,
+            job_description TEXT NOT NULL,
+            status TEXT DEFAULT 'Open'
+        )
+    """)
+
+    # Seed initial job postings if empty
+    job_count = c.execute("SELECT COUNT(*) FROM jobs").fetchone()[0]
+    if job_count == 0:
+        starter_jobs = [
+            (
+                datetime.now().strftime("%Y-%m-%d %H:%M"),
+                "HR Talent Acquisition Lead",
+                "Python Backend Developer",
+                "Urgent opening for our Cloud Engineering team! Please upload your latest resume.",
+                "We are seeking a Python Backend Developer skilled in FastAPI or Django, REST APIs, PostgreSQL/SQL, Docker, and cloud deployment (AWS/GCP). Experience optimizing database queries and building scalable microservices is strongly preferred.",
+                "Open"
+            ),
+            (
+                datetime.now().strftime("%Y-%m-%d %H:%M"),
+                "HR Talent Acquisition Lead",
+                "Data Analyst / ML Engineer",
+                "Looking for analytical minds experienced with Python, SQL, and ML modeling.",
+                "Looking for a Data Analyst / ML Engineer proficient in Python, SQL, Pandas, Scikit-Learn, data visualization (PowerBI/Plotly), and building predictive models with measurable business impact.",
+                "Open"
+            ),
+        ]
+        c.executemany(
+            "INSERT INTO jobs (created_at, posted_by, job_title, hr_message, job_description, status) VALUES (?, ?, ?, ?, ?, ?)",
+            starter_jobs
+        )
+
+    # 2. Screenings / Applications Table
     c.execute("""
         CREATE TABLE IF NOT EXISTS screenings (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -221,7 +260,7 @@ def init_db():
     if "source_portal" not in cols:
         c.execute("ALTER TABLE screenings ADD COLUMN source_portal TEXT DEFAULT 'HR Batch'")
 
-    # Users table with SHA-256 hashed passwords
+    # 3. Users Table with SHA-256 Hashed Passwords
     c.execute("""
         CREATE TABLE IF NOT EXISTS users (
             username TEXT PRIMARY KEY,
@@ -230,8 +269,6 @@ def init_db():
             full_name TEXT NOT NULL
         )
     """)
-
-    # Seed default HR & Candidate accounts if not present
     default_users = [
         ("hr", hash_password("hr123"), "HR Recruiter", "HR Talent Acquisition Lead"),
         ("candidate", hash_password("client123"), "Candidate / Client", "Applicant Portal User"),
@@ -271,6 +308,20 @@ def register_user(username: str, password: str, role: str, full_name: str) -> tu
     )
     conn.commit()
     return True, "Account created securely! You can now sign in."
+
+def publish_job(posted_by: str, job_title: str, hr_message: str, job_description: str):
+    c = conn.cursor()
+    c.execute(
+        "INSERT INTO jobs (created_at, posted_by, job_title, hr_message, job_description, status) VALUES (?, ?, ?, ?, ?, 'Open')",
+        (datetime.now().strftime("%Y-%m-%d %H:%M"), posted_by, job_title.strip(), hr_message.strip(), job_description.strip())
+    )
+    conn.commit()
+
+def get_open_jobs():
+    c = conn.cursor()
+    return c.execute(
+        "SELECT id, created_at, posted_by, job_title, hr_message, job_description FROM jobs WHERE status = 'Open' ORDER BY id DESC"
+    ).fetchall()
 
 def save_to_db(source_portal, job_title, candidate_name, file_name, data: dict):
     c = conn.cursor()
@@ -321,7 +372,7 @@ class CandidateEvaluation(BaseModel):
 # ==========================================
 # 4. DOCUMENT PARSERS & GEMINI ENGINE
 # ==========================================
-def extract_resume_text(uploaded_file) -> str:
+def extract_document_text(uploaded_file) -> str:
     filename = uploaded_file.name.lower()
     if filename.endswith(".pdf"):
         doc = fitz.open(stream=uploaded_file.read(), filetype="pdf")
@@ -329,6 +380,8 @@ def extract_resume_text(uploaded_file) -> str:
     elif filename.endswith(".docx"):
         doc = docx.Document(uploaded_file)
         return "\n".join(p.text for p in doc.paragraphs if p.text.strip()).strip()
+    elif filename.endswith(".txt"):
+        return uploaded_file.read().decode("utf-8", errors="ignore").strip()
     return ""
 
 def anonymize_text(text: str) -> str:
@@ -370,13 +423,6 @@ def verdict_badge_html(verdict: str) -> str:
         bg, fg, border = "rgba(244, 63, 94, 0.22)", "#fda4af", "#f43f5e"
     return f"<span style='background:{bg};color:{fg};border:1px solid {border};padding:4px 12px;border-radius:999px;font-weight:700;font-size:0.82rem;'>{verdict}</span>"
 
-SAMPLE_JDS = {
-    "Python Backend Developer": "We are seeking a Python Backend Developer skilled in FastAPI or Django, REST APIs, PostgreSQL/SQL, Docker, and cloud deployment (AWS/GCP). Experience optimizing database queries and building scalable microservices is strongly preferred.",
-    "Data Analyst / ML Engineer": "Looking for a Data Analyst / ML Engineer proficient in Python, SQL, Pandas, Scikit-Learn, data visualization (PowerBI/Plotly), and building predictive models with measurable business impact.",
-    "Full-Stack Web Developer": "Seeking a Full-Stack Developer experienced in React/Next.js, Node.js or Python, TypeScript, Tailwind CSS, RESTful APIs, and Git version control.",
-    "Custom Job Description": ""
-}
-
 # ==========================================
 # 5. SECURE ROLE-BASED LOGIN GATEWAY
 # ==========================================
@@ -390,18 +436,18 @@ if st.session_state.auth_user is None:
         <div class="portal-card">
             <h3 style="color:#38bdf8;margin-top:0;">👔 HR Recruiter Portal</h3>
             <p style="color:#cbd5e1;font-size:0.93rem;">
-                • Upload & rank multiple candidate resumes simultaneously<br>
-                • Toggle <b>Blind Screening Mode</b> to eliminate hiring bias<br>
-                • Inspect verbatim resume evidence & auto-generated interview questions<br>
-                • View all HR & Candidate submissions in SQLite + export CSV
+                • Post open job announcements (e.g., <i>"IT Technician"</i>) or upload JD files<br>
+                • View all resumes submitted by candidates in real time<br>
+                • Add extra HR batch resumes to rank everyone together on one leaderboard<br>
+                • Toggle <b>Blind Screening Mode</b> & export unified CSV reports
             </p>
             <hr style="border-color:rgba(148,163,184,0.2);">
             <h3 style="color:#34d399;margin-top:0;">🎓 Candidate / Client Portal</h3>
             <p style="color:#cbd5e1;font-size:0.93rem;">
-                • Select an open job role and submit your PDF/DOCX resume<br>
-                • Receive an instant <b>AI ATS Match Score</b> & competency breakdown<br>
-                • Discover missing critical skills & actionable resume improvement tips<br>
-                • Automatic submission to the HR recruitment pipeline
+                • View live job openings & messages posted by HR<br>
+                • Upload your PDF/DOCX resume directly to any open position<br>
+                • Receive an instant <b>AI ATS Match Score</b> & personalized improvement tips<br>
+                • Your application immediately appears on HR's dashboard
             </p>
         </div>
         """, unsafe_allow_html=True)
@@ -513,225 +559,240 @@ with st.sidebar:
 # 7A. HR RECRUITER PORTAL VIEW
 # ==========================================
 if user_role == "HR Recruiter":
-    tab1, tab2, tab3 = st.tabs(["🚀 HR Batch Screening & Ranking", "🗄️ Unified SQLite Database", "🏗️ Architecture & Team"])
+    tab1, tab2, tab3, tab4 = st.tabs([
+        "📢 1. Post Job Opening",
+        "🚀 2. Screen & Rank Candidates (HR + Applicants)",
+        "🗄️ 3. All Database Records",
+        "🏗️ 4. Architecture & Team"
+    ])
 
+    # --- TAB 1: HR POSTS AN OPEN JOB MESSAGE / REQUIREMENT FILE ---
     with tab1:
-        col1, col2 = st.columns([1.15, 1])
-        with col1:
-            preset = st.selectbox("⚡ Quick-Fill Role Template", list(SAMPLE_JDS.keys()))
-            job_title = st.text_input("💼 Target Job Title", value="Python Backend Developer" if preset == "Custom Job Description" else preset)
-            job_desc = st.text_area("📋 Job Description & Required Competencies", value=SAMPLE_JDS[preset], height=175, placeholder="Paste the job requirements here...")
+        st.markdown('<div class="section-banner">📢 Publish Open Job Requisition to Candidate Portal</div>', unsafe_allow_html=True)
+        st.write("Post an open requirement message or upload a Job Description file. It will immediately become visible to candidates in the Candidate Portal!")
 
-        with col2:
-            uploaded_files = st.file_uploader(
-                "📂 Upload Candidate Resumes (PDF or DOCX)",
-                type=["pdf", "docx"],
-                accept_multiple_files=True
+        p1, p2 = st.columns([1.2, 1])
+        with p1:
+            new_job_title = st.text_input("💼 Job Role Title", placeholder="e.g., IT Technician")
+            new_hr_msg = st.text_input("💬 Open Message to Candidates", placeholder="e.g., We are urgently hiring an IT Technician for hardware, networking, and Windows/Linux support!")
+            jd_upload = st.file_uploader("📎 Optional: Upload Job Requirement File (PDF, DOCX, or TXT)", type=["pdf", "docx", "txt"])
+
+            extracted_jd = ""
+            if jd_upload is not None:
+                extracted_jd = extract_document_text(jd_upload)
+                if extracted_jd:
+                    st.success(f"✅ Extracted {len(extracted_jd)} characters from `{jd_upload.name}`!")
+
+            new_job_desc = st.text_area(
+                "📋 Detailed Job Requirements & Skills",
+                value=extracted_jd,
+                height=160,
+                placeholder="e.g., Looking for an IT Technician experienced in troubleshooting hardware/software issues, LAN/WAN networking, Windows Server, Active Directory, and helpdesk ticketing..."
             )
-            if uploaded_files:
-                st.success(f"🎉 **{len(uploaded_files)} resume(s) queued:** " + ", ".join(f.name for f in uploaded_files))
-            else:
-                st.info("💡 Upload multiple PDF or Word (.docx) resumes simultaneously for instant AI scoring, visual analytics, and ranked shortlisting.")
 
-        if st.button("✨ Analyze, Score & Rank Candidates", type="primary", use_container_width=True):
+            if st.button("📢 Publish Job Opening Live", type="primary", use_container_width=True):
+                if not new_job_title.strip() or not new_job_desc.strip():
+                    st.warning("⚠️ Please enter both a Job Role Title and Detailed Job Requirements.")
+                else:
+                    publish_job(current_user["full_name"], new_job_title, new_hr_msg or "Open for applications!", new_job_desc)
+                    st.success(f"🎉 **{new_job_title}** is now live! Candidates can see it and upload their resumes immediately.")
+                    st.rerun()
+
+        with p2:
+            st.markdown("#### 📋 Currently Live Job Openings")
+            live_jobs = get_open_jobs()
+            for j_id, j_time, j_by, j_title, j_msg, j_desc in live_jobs:
+                app_count = conn.execute("SELECT COUNT(*) FROM screenings WHERE job_title = ?", (j_title,)).fetchone()[0]
+                st.markdown(f"""
+                <div class="portal-card" style="padding:16px;margin-bottom:12px;">
+                    <div style="display:flex;justify-content:space-between;align-items:center;">
+                        <span style="font-size:1.05rem;font-weight:800;color:#38bdf8;">💼 {j_title}</span>
+                        <span style="background:rgba(16,185,129,0.2);color:#6ee7b7;border:1px solid #10b981;padding:2px 10px;border-radius:999px;font-size:0.78rem;font-weight:700;">🟢 {app_count} Candidate(s)</span>
+                    </div>
+                    <div style="color:#fde68a;font-size:0.88rem;margin:6px 0;">💬 <i>"{j_msg}"</i></div>
+                    <div style="color:#94a3b8;font-size:0.8rem;">Posted: {j_time}</div>
+                </div>
+                """, unsafe_allow_html=True)
+
+    # --- TAB 2: HR VIEWS CANDIDATE SUBMISSIONS + ADDS MORE FILES ---
+    with tab2:
+        st.markdown('<div class="section-banner">🚀 Unified Candidate Pipeline (Candidate Uploads + Additional HR Files)</div>', unsafe_allow_html=True)
+        open_jobs = get_open_jobs()
+        job_map = {f"{row[3]} (Posted {row[1]})": row for row in open_jobs}
+
+        selected_job_label = st.selectbox("🎯 Select Job Opening to View Applicants & Add More Resumes", list(job_map.keys()))
+        sel_job = job_map[selected_job_label]
+        active_job_title = sel_job[3]
+        active_hr_msg = sel_job[4]
+        active_job_desc = sel_job[5]
+
+        st.info(f"**💬 HR Posting Message:** {active_hr_msg}\n\n**📋 Role Requirements:** {active_job_desc}")
+
+        # Show resumes ALREADY uploaded by candidates (or earlier HR runs) for this job
+        existing_rows = conn.execute(
+            "SELECT candidate_name, file_name, source_portal, overall_score, recommendation, skills_score, experience_score, impact_score, full_report_json FROM screenings WHERE job_title = ? ORDER BY overall_score DESC",
+            (active_job_title,)
+        ).fetchall()
+
+        st.markdown(f"#### 📥 Candidates Already Applied for **{active_job_title}**: `{len(existing_rows)}`")
+        if existing_rows:
+            existing_df = pd.DataFrame([
+                {
+                    "Rank": f"🥇 #{i+1}" if i == 0 else (f"🥈 #{i+1}" if i == 1 else (f"🥉 #{i+1}" if i == 2 else f"#{i+1}")),
+                    "Candidate": "Candidate [Anonymous]" if blind_mode else r[0],
+                    "Uploaded File": r[1],
+                    "Submitted Via": r[2],
+                    "Match Score": f"{r[3]}%",
+                    "Status": "✅ Shortlisted" if r[3] >= min_cutoff else "❌ Below Cutoff",
+                    "AI Verdict": r[4],
+                    "Skills (40%)": r[5],
+                    "Experience (35%)": r[6],
+                    "Impact (25%)": r[7],
+                }
+                for i, r in enumerate(existing_rows)
+            ])
+            st.dataframe(existing_df, use_container_width=True, hide_index=True)
+        else:
+            st.warning("No candidates have applied to this role yet. You can upload resumes below or log in as a Candidate to apply!")
+
+        st.divider()
+        st.markdown(f"#### ➕ Add More Resumes to **{active_job_title}** (HR Batch Upload)")
+        more_files = st.file_uploader(
+            "📂 Upload Additional Candidate Resumes (PDF or DOCX) to Compare Together",
+            type=["pdf", "docx"],
+            accept_multiple_files=True,
+            key="hr_add_more_files"
+        )
+
+        if st.button(f"✨ Screen & Add {len(more_files) if more_files else ''} Resume(s) to {active_job_title}", type="primary", use_container_width=True):
             if not api_key:
                 st.error("⚠️ Please enter your Gemini API Key in the left sidebar.")
-            elif not job_desc.strip() or not uploaded_files:
-                st.warning("⚠️ Please provide a Job Description and upload at least one resume.")
+            elif not more_files:
+                st.warning("⚠️ Please select at least one PDF or DOCX resume to upload.")
             else:
-                results = []
-                progress_bar = st.progress(0, text="🚀 Launching Gemini 3.5 Flash-Lite evaluation engine...")
-                for idx, file in enumerate(uploaded_files):
-                    progress_bar.progress(idx / len(uploaded_files), text=f"🔍 Parsing & evaluating {file.name}...")
+                progress_bar = st.progress(0, text="🚀 Evaluating additional resumes...")
+                for idx, file in enumerate(more_files):
+                    progress_bar.progress(idx / len(more_files), text=f"🔍 Analyzing {file.name}...")
                     try:
-                        raw_text = extract_resume_text(file)
+                        raw_text = extract_document_text(file)
                         if len(raw_text) < 50:
-                            st.error(f"❌ Could not extract readable text from `{file.name}` (may be a scanned image).")
+                            st.error(f"❌ Could not extract readable text from `{file.name}`.")
                             continue
-
                         processed_text = anonymize_text(raw_text) if blind_mode else raw_text
-                        evaluation = evaluate_resume(api_key, job_desc, processed_text)
-
-                        if blind_mode:
-                            display_name = f"Candidate #{idx+1} [Anonymous]"
-                        else:
-                            display_name = evaluation.get("extracted_candidate_name") or file.name.rsplit(".", 1)[0]
-
-                        evaluation["display_name"] = display_name
-                        evaluation["file_name"] = file.name
-                        results.append(evaluation)
-                        save_to_db("HR Batch", job_title, display_name, file.name, evaluation)
+                        evaluation = evaluate_resume(api_key, active_job_desc, processed_text)
+                        disp_name = evaluation.get("extracted_candidate_name") or file.name.rsplit(".", 1)[0]
+                        save_to_db("HR Upload", active_job_title, disp_name, file.name, evaluation)
                     except Exception as e:
                         st.error(f"❌ Error processing `{file.name}`: {e}")
+                progress_bar.progress(1.0, text="✅ Added to unified leaderboard!")
+                st.rerun()
 
-                progress_bar.progress(1.0, text="✅ All resumes evaluated & saved to database!")
+        # Visual Analytics & Detailed Evidence for ALL Candidates in this Job Opening
+        if existing_rows:
+            parsed_results = []
+            for r in existing_rows:
+                rep = json.loads(r[8])
+                rep["display_name"] = "Candidate [Anonymous]" if blind_mode else r[0]
+                rep["file_name"] = r[1]
+                rep["source_portal"] = r[2]
+                parsed_results.append(rep)
 
-                if results:
-                    results.sort(key=lambda x: x["overall_match_score"], reverse=True)
-                    shortlisted = [r for r in results if r["overall_match_score"] >= min_cutoff]
+            st.markdown('<div class="section-banner">🎨 Unified Visual Analytics (All Applicants Combined)</div>', unsafe_allow_html=True)
+            ch1, ch2, ch3 = st.columns([1.2, 1.1, 0.85])
 
-                    st.markdown('<div class="section-banner">📈 Executive Screening Summary</div>', unsafe_allow_html=True)
-                    k1, k2, k3, k4 = st.columns(4)
-                    k1.metric("📄 Total Screened", len(results))
-                    k2.metric(f"🌟 Shortlisted (≥{min_cutoff}%)", len(shortlisted))
-                    k3.metric("🥇 Highest Match", f"{results[0]['overall_match_score']}%")
-                    k4.metric("📊 Batch Average", f"{round(sum(r['overall_match_score'] for r in results)/len(results), 1)}%")
+            with ch1:
+                chart_df = pd.DataFrame([
+                    {
+                        "Candidate": r["display_name"],
+                        "Skills (40%)": r["skills_match"]["score"],
+                        "Experience (35%)": r["experience_relevance"]["score"],
+                        "Impact (25%)": r["measurable_impact"]["score"],
+                    }
+                    for r in parsed_results
+                ])
+                fig_bar = px.bar(
+                    chart_df,
+                    x="Candidate",
+                    y=["Skills (40%)", "Experience (35%)", "Impact (25%)"],
+                    barmode="group",
+                    title="📊 Criterion Breakdown",
+                    color_discrete_sequence=["#38bdf8", "#a855f7", "#10b981"],
+                    height=350
+                )
+                fig_bar.update_layout(plot_bgcolor="rgba(0,0,0,0)", paper_bgcolor="rgba(15, 23, 42, 0.65)", font_color="#f1f5f9", legend=dict(orientation="h", y=-0.25, title_text=""))
+                st.plotly_chart(fig_bar, use_container_width=True)
 
-                    st.markdown('<div class="section-banner">🎨 Multi-Dimensional Visual Analytics</div>', unsafe_allow_html=True)
-                    ch1, ch2, ch3 = st.columns([1.2, 1.1, 0.85])
+            with ch2:
+                fig_radar = go.Figure()
+                radar_colors = ["#38bdf8", "#f472b6", "#34d399", "#fbbf24", "#a78bfa"]
+                categories = ["Skills", "Experience", "Impact", "Overall"]
+                for idx_r, r in enumerate(parsed_results[:5]):
+                    vals = [r["skills_match"]["score"], r["experience_relevance"]["score"], r["measurable_impact"]["score"], r["overall_match_score"]]
+                    fig_radar.add_trace(go.Scatterpolar(r=vals + [vals[0]], theta=categories + [categories[0]], fill="toself", name=r["display_name"], line_color=radar_colors[idx_r % len(radar_colors)]))
+                fig_radar.update_layout(
+                    polar=dict(bgcolor="rgba(30, 41, 59, 0.55)", radialaxis=dict(visible=True, range=[0, 100], gridcolor="#475569"), angularaxis=dict(gridcolor="#475569")),
+                    title="🕸️ Competency Radar", paper_bgcolor="rgba(15, 23, 42, 0.65)", font_color="#f1f5f9", legend=dict(orientation="h", y=-0.25), height=350
+                )
+                st.plotly_chart(fig_radar, use_container_width=True)
 
-                    with ch1:
-                        chart_df = pd.DataFrame([
-                            {
-                                "Candidate": r["display_name"],
-                                "Skills (40%)": r["skills_match"]["score"],
-                                "Experience (35%)": r["experience_relevance"]["score"],
-                                "Impact (25%)": r["measurable_impact"]["score"],
-                            }
-                            for r in results
-                        ])
-                        fig_bar = px.bar(
-                            chart_df,
-                            x="Candidate",
-                            y=["Skills (40%)", "Experience (35%)", "Impact (25%)"],
-                            barmode="group",
-                            title="📊 Criterion Breakdown",
-                            color_discrete_sequence=["#38bdf8", "#a855f7", "#10b981"],
-                            height=360
-                        )
-                        fig_bar.update_layout(
-                            plot_bgcolor="rgba(0,0,0,0)",
-                            paper_bgcolor="rgba(15, 23, 42, 0.65)",
-                            font_color="#f1f5f9",
-                            legend=dict(orientation="h", y=-0.25, title_text="")
-                        )
-                        st.plotly_chart(fig_bar, use_container_width=True)
+            with ch3:
+                verdict_counts = pd.Series([r["recommendation"] for r in parsed_results]).value_counts().reset_index()
+                verdict_counts.columns = ["Verdict", "Count"]
+                fig_pie = px.pie(
+                    verdict_counts, names="Verdict", values="Count", hole=0.55, title="🍩 Hiring Decisions",
+                    color="Verdict", color_discrete_map={"Strong Hire": "#10b981", "Interview": "#38bdf8", "Maybe": "#f59e0b", "Reject": "#f43f5e"}, height=350
+                )
+                fig_pie.update_layout(paper_bgcolor="rgba(15, 23, 42, 0.65)", font_color="#f1f5f9", legend=dict(orientation="h", y=-0.25))
+                st.plotly_chart(fig_pie, use_container_width=True)
 
-                    with ch2:
-                        fig_radar = go.Figure()
-                        radar_colors = ["#38bdf8", "#f472b6", "#34d399", "#fbbf24", "#a78bfa"]
-                        categories = ["Skills", "Experience", "Impact", "Overall"]
-                        for idx_r, r in enumerate(results[:5]):
-                            vals = [
-                                r["skills_match"]["score"],
-                                r["experience_relevance"]["score"],
-                                r["measurable_impact"]["score"],
-                                r["overall_match_score"]
-                            ]
-                            fig_radar.add_trace(go.Scatterpolar(
-                                r=vals + [vals[0]],
-                                theta=categories + [categories[0]],
-                                fill="toself",
-                                name=r["display_name"],
-                                line_color=radar_colors[idx_r % len(radar_colors)]
-                            ))
-                        fig_radar.update_layout(
-                            polar=dict(
-                                bgcolor="rgba(30, 41, 59, 0.55)",
-                                radialaxis=dict(visible=True, range=[0, 100], gridcolor="#475569"),
-                                angularaxis=dict(gridcolor="#475569")
-                            ),
-                            title="🕸️ Competency Radar",
-                            paper_bgcolor="rgba(15, 23, 42, 0.65)",
-                            font_color="#f1f5f9",
-                            legend=dict(orientation="h", y=-0.25),
-                            height=360
-                        )
-                        st.plotly_chart(fig_radar, use_container_width=True)
+            st.markdown('<div class="section-banner">🔍 Deep-Dive Evidence & Interview Co-Pilot</div>', unsafe_allow_html=True)
+            for i, r in enumerate(parsed_results):
+                badge = "🟢" if r["overall_match_score"] >= min_cutoff else "🟠"
+                with st.expander(f"{badge} Rank #{i+1}: {r['display_name']} ({r['source_portal']}) — {r['overall_match_score']}% Match", expanded=(i == 0)):
+                    st.markdown(
+                        f"<div style='display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;'>"
+                        f"<span style='font-size:1.12rem;font-weight:800;color:#f8fafc;'>👤 {r['display_name']} • <small style='color:#94a3b8;'>Source: {r['source_portal']}</small></span>"
+                        f"{verdict_badge_html(r['recommendation'])}"
+                        f"</div>",
+                        unsafe_allow_html=True
+                    )
+                    st.write(f"**📝 Executive Summary:** {r['executive_summary']}")
+                    c1, c2, c3 = st.columns(3)
+                    c1.metric("🩵 Skills (40%)", f"{r['skills_match']['score']}%")
+                    c2.metric("💜 Experience (35%)", f"{r['experience_relevance']['score']}%")
+                    c3.metric("💚 Impact (25%)", f"{r['measurable_impact']['score']}%")
 
-                    with ch3:
-                        verdict_counts = pd.Series([r["recommendation"] for r in results]).value_counts().reset_index()
-                        verdict_counts.columns = ["Verdict", "Count"]
-                        fig_pie = px.pie(
-                            verdict_counts,
-                            names="Verdict",
-                            values="Count",
-                            hole=0.55,
-                            title="🍩 Hiring Decisions",
-                            color="Verdict",
-                            color_discrete_map={
-                                "Strong Hire": "#10b981",
-                                "Interview": "#38bdf8",
-                                "Maybe": "#f59e0b",
-                                "Reject": "#f43f5e"
-                            },
-                            height=360
-                        )
-                        fig_pie.update_layout(
-                            paper_bgcolor="rgba(15, 23, 42, 0.65)",
-                            font_color="#f1f5f9",
-                            legend=dict(orientation="h", y=-0.25)
-                        )
-                        st.plotly_chart(fig_pie, use_container_width=True)
+                    matched_html = " ".join(
+                        f"<span style='background:rgba(16,185,129,0.2);color:#6ee7b7;border:1px solid #10b981;padding:4px 11px;border-radius:999px;font-size:0.82rem;font-weight:600;margin:2px;display:inline-block;'>✅ {s}</span>"
+                        for s in r["matched_skills"]
+                    ) or "<span style='color:#94a3b8;'>None</span>"
 
-                    st.markdown('<div class="section-banner">🏆 Ranked Candidate Leaderboard</div>', unsafe_allow_html=True)
-                    leaderboard_df = pd.DataFrame([
-                        {
-                            "Rank": f"🥇 #{i+1}" if i == 0 else (f"🥈 #{i+1}" if i == 1 else (f"🥉 #{i+1}" if i == 2 else f"#{i+1}")),
-                            "Candidate": r["display_name"],
-                            "Resume File": r["file_name"],
-                            "Match Score": f"{r['overall_match_score']}%",
-                            "Shortlist Status": "✅ Shortlisted" if r["overall_match_score"] >= min_cutoff else "❌ Below Cutoff",
-                            "AI Verdict": r["recommendation"],
-                            "Skills (40%)": r["skills_match"]["score"],
-                            "Experience (35%)": r["experience_relevance"]["score"],
-                            "Impact (25%)": r["measurable_impact"]["score"],
-                        }
-                        for i, r in enumerate(results)
-                    ])
-                    st.dataframe(leaderboard_df, use_container_width=True, hide_index=True)
+                    missing_html = " ".join(
+                        f"<span style='background:rgba(244,63,94,0.2);color:#fda4af;border:1px solid #f43f5e;padding:4px 11px;border-radius:999px;font-size:0.82rem;font-weight:600;margin:2px;display:inline-block;'>⚠️ {s}</span>"
+                        for s in r["missing_critical_skills"]
+                    ) or "<span style='color:#6ee7b7;font-weight:600;'>✨ None — 100% Match!</span>"
 
-                    st.markdown('<div class="section-banner">🔍 Explainable Evidence & AI Interview Co-Pilot</div>', unsafe_allow_html=True)
-                    for i, r in enumerate(results):
-                        badge = "🟢" if r["overall_match_score"] >= min_cutoff else "🟠"
-                        with st.expander(f"{badge} Rank #{i+1}: {r['display_name']} — {r['overall_match_score']}% Match", expanded=(i == 0)):
-                            st.markdown(
-                                f"<div style='display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;'>"
-                                f"<span style='font-size:1.15rem;font-weight:800;color:#f8fafc;'>👤 {r['display_name']}</span>"
-                                f"{verdict_badge_html(r['recommendation'])}"
-                                f"</div>",
-                                unsafe_allow_html=True
-                            )
-                            st.write(f"**📝 Recruiter Executive Summary:** {r['executive_summary']}")
+                    st.markdown(f"**Matched Skills:**<br>{matched_html}", unsafe_allow_html=True)
+                    st.markdown(f"**Missing Critical Skills:**<br>{missing_html}", unsafe_allow_html=True)
+                    st.write("")
+                    st.info(
+                        f"• **Skills Proof:** \"{r['skills_match']['evidence_quote']}\"\n\n"
+                        f"• **Experience Proof:** \"{r['experience_relevance']['evidence_quote']}\"\n\n"
+                        f"• **Impact Proof:** \"{r['measurable_impact']['evidence_quote']}\""
+                    )
+                    st.markdown("**🎤 Tailored Interview Questions:**")
+                    for idx_q, q in enumerate(r["tailored_interview_questions"], 1):
+                        st.write(f"**Q{idx_q}.** {q}")
 
-                            c1, c2, c3 = st.columns(3)
-                            c1.metric("🩵 Skills (40%)", f"{r['skills_match']['score']}%")
-                            c2.metric("💜 Experience (35%)", f"{r['experience_relevance']['score']}%")
-                            c3.metric("💚 Impact (25%)", f"{r['measurable_impact']['score']}%")
-
-                            matched_html = " ".join(
-                                f"<span style='background:rgba(16,185,129,0.2);color:#6ee7b7;border:1px solid #10b981;padding:4px 11px;border-radius:999px;font-size:0.82rem;font-weight:600;margin:2px;display:inline-block;'>✅ {s}</span>"
-                                for s in r["matched_skills"]
-                            ) or "<span style='color:#94a3b8;'>None</span>"
-
-                            missing_html = " ".join(
-                                f"<span style='background:rgba(244,63,94,0.2);color:#fda4af;border:1px solid #f43f5e;padding:4px 11px;border-radius:999px;font-size:0.82rem;font-weight:600;margin:2px;display:inline-block;'>⚠️ {s}</span>"
-                                for s in r["missing_critical_skills"]
-                            ) or "<span style='color:#6ee7b7;font-weight:600;'>✨ None — 100% Skill Coverage!</span>"
-
-                            st.markdown(f"**Matched Competencies:**<br>{matched_html}", unsafe_allow_html=True)
-                            st.markdown(f"**Missing Critical Competencies:**<br>{missing_html}", unsafe_allow_html=True)
-                            st.write("")
-
-                            st.markdown("**📌 Verbatim Resume Evidence (Anti-Hallucination Grounding):**")
-                            st.info(
-                                f"• **Skills Proof:** \"{r['skills_match']['evidence_quote']}\"\n\n"
-                                f"• **Experience Proof:** \"{r['experience_relevance']['evidence_quote']}\"\n\n"
-                                f"• **Impact Proof:** \"{r['measurable_impact']['evidence_quote']}\""
-                            )
-
-                            st.markdown("**🎤 Auto-Generated Tailored Interview Questions:**")
-                            for idx_q, q in enumerate(r["tailored_interview_questions"], 1):
-                                st.write(f"**Q{idx_q}.** {q}")
-
-    with tab2:
-        st.markdown('<div class="section-banner">🗄️ Unified SQLite Database (HR Batch + Candidate Portal Applications)</div>', unsafe_allow_html=True)
+    # --- TAB 3: DATABASE ---
+    with tab3:
+        st.markdown('<div class="section-banner">🗄️ Complete SQLite Database Records</div>', unsafe_allow_html=True)
         df_db = pd.read_sql_query(
             "SELECT id AS ID, timestamp AS Timestamp, source_portal AS Source, job_title AS 'Job Role', candidate_name AS Candidate, file_name AS File, overall_score AS 'Score (%)', recommendation AS Verdict, skills_score AS Skills, experience_score AS Experience, impact_score AS Impact FROM screenings ORDER BY id DESC",
             conn
         )
         if df_db.empty:
-            st.info("No records in database yet. Screen resumes in Tab 1 or submit an application from the Candidate Portal!")
+            st.info("No records in database yet.")
         else:
             st.dataframe(df_db, use_container_width=True, hide_index=True)
             col_dl, col_clr = st.columns([1, 1])
@@ -739,22 +800,22 @@ if user_role == "HR Recruiter":
                 csv = df_db.to_csv(index=False).encode("utf-8")
                 st.download_button("⬇️ Export All Records to CSV", data=csv, file_name="talentlens_database_export.csv", mime="text/csv", use_container_width=True)
             with col_clr:
-                if st.button("🗑️ Clear Database History", use_container_width=True):
+                if st.button("🗑️ Clear Candidate Records", use_container_width=True):
                     conn.execute("DELETE FROM screenings")
                     conn.commit()
                     st.rerun()
 
-    with tab3:
+    # --- TAB 4: ARCHITECTURE & CREDITS ---
+    with tab4:
         st.markdown('<div class="section-banner">🏗️ System Architecture & Engineering Credits</div>', unsafe_allow_html=True)
         a1, a2 = st.columns(2)
         with a1:
             st.markdown("""
-            ### ⚙️ 5-Layer Architecture
-            1. **Cryptographic Role-Based Access (`SHA-256`):** Separates HR Recruiter batch workflows from Candidate self-service applications with salted password hashing in SQLite.
-            2. **Multi-Format Document Ingestion:** Extracts text from multi-column **PDF (`PyMuPDF`)** and **Word (`python-docx`)** resumes.
-            3. **Fairness & Security Guardrails:** Strips PII in **Blind Mode** and isolates untrusted resume input inside XML tags (`<candidate_resume>`).
-            4. **Deterministic LLM Scoring:** Powered by **Google Gemini 3.5 Flash-Lite** (`temperature=0.1`) with strict **Pydantic JSON Schema** validation.
-            5. **Relational Persistence:** Stores every HR and Candidate evaluation in **SQLite (`talentlens.db`)** with one-click CSV reporting.
+            ### ⚙️ End-to-End Architecture
+            1. **Live HR Job Requisition Board:** HR posts open job messages or uploads JD documents into SQLite (`jobs` table).
+            2. **Candidate Self-Service Portal:** Candidates view live HR openings, submit resumes, and receive instant AI ATS feedback.
+            3. **Unified HR Ranking Engine:** HR views candidate-uploaded applications and can batch-upload additional resumes to rank everyone together.
+            4. **Deterministic AI & Security:** Powered by **Gemini 3.5 Flash-Lite**, **Pydantic JSON Schemas**, **SHA-256 auth**, and **Blind PII Masking**.
             """)
         with a2:
             st.markdown("""
@@ -772,45 +833,66 @@ if user_role == "HR Recruiter":
 # 7B. CANDIDATE / CLIENT PORTAL VIEW
 # ==========================================
 else:
-    st.markdown('<div class="section-banner">🎓 Candidate Career Portal — Instant AI Resume Check & Application</div>', unsafe_allow_html=True)
+    st.markdown('<div class="section-banner">🎓 Candidate Career Portal — Live Job Openings & Instant AI Evaluation</div>', unsafe_allow_html=True)
 
+    open_jobs = get_open_jobs()
+    if not open_jobs:
+        st.info("No open job positions posted by HR right now. Please check back soon!")
+        st.stop()
+
+    # Display live HR job board cards
+    st.markdown("#### 📢 Open Positions Posted by HR")
+    job_cols = st.columns(min(len(open_jobs), 3))
+    for idx_j, j_row in enumerate(open_jobs[:3]):
+        with job_cols[idx_j]:
+            st.markdown(f"""
+            <div class="portal-card" style="padding:16px;height:100%;">
+                <div style="font-size:1.05rem;font-weight:800;color:#38bdf8;">💼 {j_row[3]}</div>
+                <div style="color:#fde68a;font-size:0.86rem;margin:8px 0;">💬 <i>"{j_row[4]}"</i></div>
+                <div style="color:#94a3b8;font-size:0.78rem;">Posted by {j_row[2]} • {j_row[1]}</div>
+            </div>
+            """, unsafe_allow_html=True)
+
+    st.divider()
     c_left, c_right = st.columns([1.1, 1])
+    job_choices = {f"{row[3]} — \"{row[4]}\"": row for row in open_jobs}
+
     with c_left:
-        open_roles = {k: v for k, v in SAMPLE_JDS.items() if k != "Custom Job Description"}
-        selected_role = st.selectbox("💼 Choose Open Job Position to Apply For", list(open_roles.keys()))
-        st.markdown("**📋 Role Requirements:**")
-        st.info(open_roles[selected_role])
+        chosen_label = st.selectbox("🎯 Select the Job Opening You Want to Apply For", list(job_choices.keys()))
+        chosen_job = job_choices[chosen_label]
+        st.markdown(f"**💬 HR Announcement:** {chosen_job[4]}")
+        st.info(f"**📋 Job Requirements:**\n\n{chosen_job[5]}")
 
     with c_right:
         applicant_name = st.text_input("👤 Your Full Name", value=current_user["full_name"])
         candidate_file = st.file_uploader("📄 Upload Your Resume (PDF or DOCX)", type=["pdf", "docx"])
         if candidate_file:
-            st.success(f"📎 Ready to analyze: **{candidate_file.name}**")
+            st.success(f"📎 Ready to submit: **{candidate_file.name}**")
 
-    if st.button("🚀 Submit Application & Get Instant AI Feedback", type="primary", use_container_width=True):
+    if st.button(f"🚀 Apply to {chosen_job[3]} & View Instant AI Score", type="primary", use_container_width=True):
         if not api_key:
             st.error("⚠️ Gemini API Key is missing. Please add it in the sidebar or Streamlit Secrets.")
         elif not candidate_file:
             st.warning("⚠️ Please upload your PDF or DOCX resume first.")
         else:
-            with st.spinner("🤖 Analyzing your resume against role requirements..."):
+            with st.spinner("🤖 Evaluating your resume and sending application to HR..."):
                 try:
-                    raw_text = extract_resume_text(candidate_file)
+                    raw_text = extract_document_text(candidate_file)
                     if len(raw_text) < 50:
                         st.error("❌ Could not read text from your file (please upload a text-based PDF or DOCX).")
                     else:
-                        eval_data = evaluate_resume(api_key, open_roles[selected_role], raw_text)
+                        eval_data = evaluate_resume(api_key, chosen_job[5], raw_text)
                         final_name = applicant_name.strip() or eval_data.get("extracted_candidate_name") or candidate_file.name
-                        save_to_db("Candidate Portal", selected_role, final_name, candidate_file.name, eval_data)
+                        save_to_db("Candidate Portal", chosen_job[3], final_name, candidate_file.name, eval_data)
 
-                        st.success(f"✅ Application submitted to HR for **{selected_role}**! Here is your instant AI Readiness Report:")
+                        st.success(f"✅ Your resume has been submitted to HR for **{chosen_job[3]}**! It is now visible on the HR Recruiter Dashboard.")
 
                         g1, g2 = st.columns([1, 1.3])
                         with g1:
                             fig_gauge = go.Figure(go.Indicator(
                                 mode="gauge+number",
                                 value=eval_data["overall_match_score"],
-                                title={"text": "ATS Match Score (%)", "font": {"color": "#f8fafc", "size": 20}},
+                                title={"text": "Your Match Score (%)", "font": {"color": "#f8fafc", "size": 20}},
                                 number={"font": {"color": "#38bdf8", "size": 48}},
                                 gauge={
                                     "axis": {"range": [0, 100], "tickcolor": "#94a3b8"},
